@@ -1,107 +1,216 @@
 # QR BBTH Tool
 
-Ứng dụng Windows chạy ngoại tuyến để tạo trang mã QR thanh toán cho từng học viên thi mô tô hoặc ô tô. Có thể ghép kèm Biên bản tổng hợp hoặc xuất riêng các trang QR.
+Ứng dụng Windows chạy ngoại tuyến để đối chiếu học viên và tạo PDF mã QR thanh toán lệ phí sát hạch lái xe mô tô hoặc ô tô.
 
-## Quy tắc nghiệp vụ
+Ứng dụng hỗ trợ hai chế độ:
 
-- Khóa đối chiếu ưu tiên: số CCCD/định danh đã chuẩn hóa.
-- CCCD bị Excel làm mất số `0` đầu được bổ sung đủ 12 chữ số để đối chiếu.
-- Định danh chữ-số như `EN 0744005` được hỗ trợ.
-- Nếu CCCD hoặc họ tên khác nhau, Tool kiểm tra bổ sung ngày sinh và hạng thi.
-- Trường hợp CMND cũ/CCCD mới có thể được ghép khi họ tên, ngày sinh và hạng thi trùng khớp.
-- Nếu cả CCCD và họ tên khác nhau, ngày sinh và hạng thi phải xác định duy nhất một học viên; nếu có nhiều người phù hợp thì Tool chặn xuất.
-- Các trường hợp ghép dự phòng hợp lệ được hiển thị dưới dạng cảnh báo để người dùng kiểm tra.
-- Hồ sơ mô tô hỗ trợ QR Môn 2 và QR cấp GPLX.
-- Hồ sơ ô tô hỗ trợ thêm QR Môn 3 (đường trường), tối đa 3 QR cho một học viên.
-- File Môn 3 là tùy chọn; không chọn file này khi xử lý hồ sơ mô tô.
-- Với hồ sơ ô tô, Tool tự nhận diện phí Đường trường từ file Môn 3 theo từng hạng GPLX; không hard-code mức tiền.
-- QR trong file Môn 2 có số tiền bằng phí Đường trường vừa nhận diện sẽ được hiển thị là Đường trường; các mức khác được hiển thị là Hình.
-- Nếu không đủ dữ liệu để phân biệt Hình/Đường trường hoặc một học viên có hai QR cùng nội dung, Tool sẽ chặn xuất.
-- Có 3 QR: Môn 2, Môn 3 và GPLX được xếp thành ba hàng so le phải - trái - phải.
-- Có 2 QR: các QR được xếp so le phải - trái, theo thứ tự Môn 2, Môn 3, GPLX.
-- Có 1 QR: QR được đặt giữa trang.
-- Khi có BBTH, mỗi trang BBTH luôn có đúng một trang mặt sau để không lệch khi in hai mặt.
-- Khi không có BBTH, Tool hợp nhất học viên từ các file Excel và xuất mỗi học viên một trang QR A4.
-- Tool sử dụng nguyên ảnh QR trong Excel, không tạo lại QR.
-- Trang QR hiển thị tên cơ sở `Trung tâm GDNN Lái xe An Cư`, họ tên, ngày sinh và số CCCD.
+- Có Biên bản tổng hợp (BBTH): xuất PDF in hai mặt, xen kẽ một trang BBTH và một trang QR cho từng học viên.
+- Không có BBTH: xuất riêng các trang QR A4, mỗi học viên một trang.
+
+## Tính năng chính
+
+- Đối chiếu ưu tiên bằng số CCCD/định danh đã chuẩn hóa.
+- Tự bổ sung số `0` đầu khi Excel làm mất số `0` của CCCD 12 chữ số.
+- Hỗ trợ định danh chữ-số như `EN 0744005`.
+- Hỗ trợ trường hợp BBTH dùng CMND cũ nhưng Excel dùng CCCD mới.
+- Khi CCCD hoặc họ tên khác nhau, kiểm tra bổ sung ngày sinh và hạng GPLX.
+- Chặn xuất nếu kết quả đối chiếu không xác định được duy nhất một học viên.
+- Đọc trực tiếp ảnh QR nhúng trong Excel, không tái tạo QR.
+- Kiểm tra file nguồn có bị thay đổi sau bước xác thực hay không.
+- Hoạt động hoàn toàn trên máy, không gửi dữ liệu học viên lên Internet.
+
+## Quy tắc phân loại QR
+
+### Hồ sơ mô tô
+
+- Không chọn file Môn 3.
+- QR trong file Môn 2 được hiển thị là lệ phí sát hạch Thực hành.
+- QR GPLX được hiển thị là lệ phí cấp Giấy phép lái xe.
+
+### Hồ sơ ô tô
+
+File Môn 3 là bắt buộc để ứng dụng nhận diện mức phí Đường trường theo từng hạng GPLX. Ứng dụng không hard-code số tiền:
+
+1. Học mức phí Đường trường từ file Môn 3 theo từng hạng GPLX.
+2. QR trong file Môn 2 có số tiền bằng mức phí Đường trường vừa nhận diện sẽ được phân loại là Đường trường.
+3. QR trong file Môn 2 có số tiền khác mức phí Đường trường sẽ được phân loại là Hình.
+4. QR trong file GPLX luôn được phân loại là lệ phí cấp GPLX.
+
+Ví dụ, nếu Môn 3 có phí Đường trường là `100.000` đồng:
+
+- QR Môn 2 có số tiền `100.000` đồng → Đường trường.
+- QR Môn 2 có số tiền `200.000` đồng → Hình.
+
+Ứng dụng chặn xuất nếu:
+
+- Một hạng GPLX có nhiều mức phí Đường trường trong file Môn 3.
+- Không đủ dữ liệu để phân biệt Hình và Đường trường.
+- Một học viên có nhiều QR cùng nội dung thanh toán.
+
+## Thứ tự và bố cục QR
+
+QR được sắp xếp theo nội dung thực tế, không theo tên file nguồn:
+
+```text
+Hình/Thực hành → Đường trường → GPLX
+```
+
+- Có 3 QR: xếp thành ba hàng so le phải – trái – phải.
+- Có 2 QR: xếp thành hai hàng so le phải – trái.
+- Có 1 QR: đặt giữa trang.
+
+Trang QR hiển thị:
+
+- Tên cơ sở: `Trung tâm GDNN Lái xe An Cư`.
+- Họ và tên học viên.
+- Ngày sinh.
+- Số CCCD/định danh.
+- Nội dung và số tiền của từng QR.
 
 ## Định dạng đầu vào
 
-1. Biên bản tổng hợp: `.pdf`, tùy chọn; nếu sử dụng thì mỗi học viên một trang và phải có lớp văn bản.
-2. QR Môn 2: `.xlsx` với các cột `Họ tên thí sinh`, `Ngày sinh`, `Số căn cước`, `Hạng GPLX`, `Số tiền`, `Mã QR`.
-3. QR Môn 3: `.xlsx` có cấu trúc tương tự, chỉ cần chọn khi xử lý hồ sơ ô tô.
-4. QR cấp GPLX: `.xlsx` có cấu trúc tương tự.
+### Biên bản tổng hợp
 
-Ảnh QR phải được neo tại cùng dòng dữ liệu trong cột `Mã QR`. Tool không hỗ trợ PDF scan không có lớp văn bản vì OCR có nguy cơ ghép nhầm học viên.
+- Định dạng `.pdf`.
+- Không bắt buộc.
+- Mỗi học viên nằm trên một trang.
+- PDF phải có lớp văn bản; ứng dụng không OCR PDF scan để tránh ghép nhầm học viên.
 
-## Cài đặt tại máy hiện tại
+### Các file QR
 
-Giải nén dự án vào:
+- Định dạng `.xlsx`.
+- QR Môn 2: bắt buộc.
+- QR Môn 3: bắt buộc với hồ sơ ô tô, không sử dụng với hồ sơ mô tô.
+- QR cấp GPLX: bắt buộc.
+
+Các cột yêu cầu:
 
 ```text
-D:\ThucTapDoanhNghiep\Tools\QR_BBTH_Tool
+Họ tên thí sinh
+Ngày sinh
+Số căn cước
+Hạng GPLX
+Số tiền
+Mã QR
 ```
 
-Mở CMD:
+Ảnh QR phải được neo đúng dòng học viên trong cột `Mã QR`. Mỗi dòng dữ liệu phải có đúng một ảnh QR.
+
+## Cài đặt từ mã nguồn
+
+Yêu cầu:
+
+- Windows.
+- Python 3.13 hoặc phiên bản tương thích.
+- Git.
+
+Clone repository:
 
 ```cmd
-cd /d D:\ThucTapDoanhNghiep\Tools\QR_BBTH_Tool
+git clone https://github.com/ThanhHieuLe2911/qr-bbth-tool.git
+cd qr-bbth-tool
+```
+
+Tạo môi trường Python và cài thư viện:
+
+```cmd
 py -3.13 -m venv .venv
 .venv\Scripts\activate
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Máy của bạn đã có `.venv` và các thư viện, nên sau khi giải nén chỉ cần bảo đảm mã nguồn nằm cùng cấp với thư mục `.venv`.
+## Chạy giao diện
 
-## Chạy trong VS Code
+Chạy trực tiếp:
 
-1. Mở VS Code.
-2. Chọn **File > Open Folder**.
-3. Mở `D:\ThucTapDoanhNghiep\Tools\QR_BBTH_Tool`.
-4. Nếu VS Code hỏi Python interpreter, chọn:
-
-```text
-D:\ThucTapDoanhNghiep\Tools\QR_BBTH_Tool\.venv\Scripts\python.exe
+```cmd
+.venv\Scripts\python.exe main.py
 ```
 
-5. Chạy `main.py`, hoặc nhấp đúp `run_tool.bat`.
+Hoặc nhấp đúp:
 
-## Cách sử dụng
+```text
+run_tool.bat
+```
 
-1. Chọn QR Môn 2 và QR GPLX. Với hồ sơ ô tô, chọn thêm QR Môn 3 để Tool nhận diện mức phí Đường trường.
-2. Nếu muốn tạo file in hai mặt, chọn thêm Biên bản tổng hợp. Nếu bỏ trống, Tool chỉ xuất các trang QR.
-3. Bấm **Kiểm tra dữ liệu**.
-4. Kiểm tra tổng số học viên, số người có 3 QR, 2 QR, 1 QR, 0 QR và danh sách lỗi.
-5. Tool chỉ cho phép xuất khi không có lỗi nghiêm trọng.
+Các bước sử dụng:
+
+1. Chọn QR Môn 2 và QR GPLX.
+2. Với hồ sơ ô tô, chọn thêm QR Môn 3.
+3. Nếu muốn tạo file in hai mặt, chọn thêm BBTH. Nếu bỏ trống BBTH, ứng dụng chỉ xuất các trang QR.
+4. Bấm **Kiểm tra dữ liệu**.
+5. Xem số học viên, số lượng QR và danh sách lỗi/cảnh báo.
 6. Chọn nơi lưu và bấm **Xuất PDF**.
-7. Khi có BBTH, in A4 hai mặt và **lật theo cạnh dài**. Khi không có BBTH, mỗi trang PDF là trang QR của một học viên.
+7. Nếu có BBTH, in A4 hai mặt và chọn **lật theo cạnh dài**.
+
+## Chạy bằng CLI
+
+Kiểm tra hồ sơ ô tô:
+
+```cmd
+.venv\Scripts\python.exe cli.py ^
+  --mon2 "Qr Mon 2.xlsx" ^
+  --mon3 "Qr Mon 3.xlsx" ^
+  --gplx "Qr GPLX.xlsx" ^
+  --check-only
+```
+
+Xuất riêng các trang QR:
+
+```cmd
+.venv\Scripts\python.exe cli.py ^
+  --mon2 "Qr Mon 2.xlsx" ^
+  --mon3 "Qr Mon 3.xlsx" ^
+  --gplx "Qr GPLX.xlsx" ^
+  --output "QR_hoc_vien.pdf"
+```
+
+Xuất PDF kèm BBTH:
+
+```cmd
+.venv\Scripts\python.exe cli.py ^
+  --bbth "Bien ban tong hop.pdf" ^
+  --mon2 "Qr Mon 2.xlsx" ^
+  --mon3 "Qr Mon 3.xlsx" ^
+  --gplx "Qr GPLX.xlsx" ^
+  --output "BBTH_kem_QR.pdf"
+```
+
+Với hồ sơ mô tô, bỏ tham số `--mon3`.
 
 ## Chạy kiểm thử
 
 ```cmd
-.venv\Scripts\activate
-python -m unittest discover -s tests -v
+.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-## Đóng gói `.exe`
+## Đóng gói file EXE
 
-Nhấp đúp `build_windows.bat`, hoặc chạy:
+Chạy:
 
 ```cmd
 build_windows.bat
 ```
 
-File sau khi đóng gói:
+Quy trình đóng gói sẽ:
+
+1. Chạy toàn bộ kiểm thử.
+2. Dừng nếu có bài kiểm thử thất bại.
+3. Đóng gói ứng dụng bằng PyInstaller.
+4. Nhúng icon trong thư mục `assets`.
+
+File kết quả:
 
 ```text
 dist\QR_BBTH_Tool.exe
 ```
 
-Máy chạy file `.exe` không cần cài Python. Bản `--onefile` có thể khởi động chậm hơn vài giây ở lần mở đầu tiên.
+Máy sử dụng file EXE không cần cài Python. Bản `--onefile` có thể khởi động chậm hơn vài giây trong lần mở đầu tiên.
 
 ## Kiểm soát an toàn dữ liệu
 
-- Mọi xử lý diễn ra trên máy, không gửi CCCD hoặc QR lên Internet.
-- Tool không sửa các file đầu vào.
-- Nếu file nguồn thay đổi sau bước kiểm tra, Tool yêu cầu kiểm tra lại trước khi xuất.
-- Định danh trùng, ảnh QR thiếu/thừa, ngày sinh hoặc hạng thi không khớp, kết quả ghép mơ hồ, mức phí không phân loại được, khoản thu bị trùng hay QR không xác định được học viên đều chặn xuất.
+- Không đưa PDF, XLSX hoặc DOCX chứa dữ liệu học viên lên GitHub.
+- Ứng dụng không sửa các file đầu vào.
+- Nếu file nguồn thay đổi sau bước kiểm tra, người dùng phải kiểm tra lại trước khi xuất.
+- Định danh trùng, ảnh QR thiếu/thừa, ngày sinh hoặc hạng thi không khớp, kết quả ghép mơ hồ, mức phí không phân loại được và khoản thu bị trùng đều chặn xuất.
