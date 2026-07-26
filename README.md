@@ -96,29 +96,90 @@ Mã QR
 
 Ảnh QR phải được neo đúng dòng học viên trong cột `Mã QR`. Mỗi dòng dữ liệu phải có đúng một ảnh QR.
 
-## Cài đặt từ mã nguồn
+## Cài đặt môi trường để sửa code
 
-Yêu cầu:
+Phần này dành cho người được bàn giao mã nguồn để sửa, chạy kiểm thử và đóng gói lại ứng dụng. Nếu chỉ sử dụng file `QR_BBTH_Tool.exe` thì không cần thực hiện các bước này.
 
-- Windows.
-- Python 3.13 hoặc phiên bản tương thích.
-- Git.
+### Bước 1: Cài phần mềm cần thiết
 
-Clone repository:
+1. Tải [Python dành cho Windows](https://www.python.org/downloads/windows/), chọn bản Python `3.13.x` 64-bit.
+2. Chạy bộ cài Python. Nếu trình cài đặt có tùy chọn **Add python.exe to PATH** hoặc **Add Python to PATH**, hãy đánh dấu tùy chọn này trước khi cài.
+3. Tải và cài [Git for Windows](https://git-scm.com/download/win) nếu nhận và gửi lại code qua GitHub.
+4. Có thể cài [Visual Studio Code](https://code.visualstudio.com/download) để chỉnh sửa code thuận tiện hơn.
+
+Microsoft Excel không bắt buộc để ứng dụng hoạt động. Chỉ cần Excel hoặc LibreOffice khi muốn tự mở và kiểm tra trực tiếp nội dung các file `.xlsx`.
+
+Sau khi cài xong, đóng rồi mở lại Command Prompt và kiểm tra:
+
+```cmd
+py -3.13 --version
+git --version
+```
+
+Nếu lệnh đầu tiên hiển thị `Python 3.13.x` thì Python đã được cài đúng. Nếu Windows báo không nhận diện được lệnh, hãy khởi động lại máy hoặc cài lại Python với tùy chọn thêm Python vào `PATH`.
+
+### Bước 2: Lấy mã nguồn
+
+Cách khuyến nghị là clone repository:
 
 ```cmd
 git clone https://github.com/ThanhHieuLe2911/qr-bbth-tool.git
 cd qr-bbth-tool
 ```
 
-Tạo môi trường Python và cài thư viện:
+Nếu nhận dự án dưới dạng file ZIP:
+
+1. Giải nén toàn bộ file ZIP.
+2. Mở thư mục vừa giải nén trong File Explorer.
+3. Bấm vào thanh địa chỉ, nhập `cmd` rồi nhấn Enter để mở Command Prompt đúng tại thư mục dự án.
+
+Không cần sao chép các thư mục `.venv`, `build`, `dist`, `__pycache__` hoặc `.pytest_cache` từ máy cũ. Chúng sẽ được tạo lại trên máy mới.
+
+### Bước 3: Tạo môi trường và cài thư viện
+
+Chạy lần lượt các lệnh sau trong thư mục dự án:
 
 ```cmd
 py -3.13 -m venv .venv
-.venv\Scripts\activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+
+Việc tải thư viện cần kết nối Internet và chỉ phải thực hiện lại khi tạo `.venv` mới hoặc khi `requirements.txt` thay đổi.
+
+### Bước 4: Kiểm tra cài đặt
+
+Chạy toàn bộ kiểm thử:
+
+```cmd
+.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Nếu cuối kết quả hiển thị `OK`, tiếp tục mở ứng dụng bằng cách nhấp đúp `run_tool.bat` hoặc chạy:
+
+```cmd
+.venv\Scripts\python.exe main.py
+```
+
+### Bước 5: Quy trình sau khi sửa code
+
+Sau mỗi lần sửa:
+
+1. Chạy lại toàn bộ kiểm thử.
+2. Mở ứng dụng và thử bằng bộ dữ liệu mô tô, ô tô phù hợp.
+3. Chỉ chạy `build_windows.bat` khi các kiểm thử đều đạt.
+4. Lấy file mới tại `dist\QR_BBTH_Tool.exe`.
+
+Nếu được cấp quyền đẩy code lên GitHub, có thể lưu thay đổi bằng:
+
+```cmd
+git status
+git add .
+git commit -m "Mô tả ngắn thay đổi đã thực hiện"
+git push origin main
+```
+
+Không sử dụng `git add .` nếu trong thư mục đang có dữ liệu học viên chưa được `.gitignore` loại trừ. Luôn kiểm tra danh sách trong `git status` trước khi commit.
 
 ## Chạy giao diện
 
