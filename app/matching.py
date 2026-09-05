@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .models import CandidateRecord, Issue, MatchedCandidate, PaymentKind, PaymentRecord
-from .utils import normalize_license_class, normalize_name
+from .utils import alphabet_sort_key, normalize_license_class, normalize_name
 
 
 def _unique_candidate_map(records: list[CandidateRecord], issues: list[Issue]) -> dict[str, CandidateRecord]:
@@ -26,24 +26,39 @@ def _unique_candidate_map(records: list[CandidateRecord], issues: list[Issue]) -
 def _unique_payment_map(records: list[PaymentRecord], label: str, issues: list[Issue]) -> dict[str, PaymentRecord]:
     grouped: dict[str, list[PaymentRecord]] = defaultdict(list)
     for record in records:
-        if record.identifier:
-            grouped[record.identifier].append(record)
+        # Khoá chính là CCCD; QR không có CCCD sẽ được xử lý ở bước ghép bằng
+        # fallback tên + ngày sinh + hạng. Tại đây vẫn nhóm theo CCCD để phát
+        # hiện trùng lặp trong cùng file.
+        key = record.identifier or f"row:{record.excel_row}"
+        grouped[key].append(record)
 
     result: dict[str, PaymentRecord] = {}
     for identifier, values in grouped.items():
         if len(values) > 1:
-            rows = ", ".join(str(value.excel_row) for value in values)
-            issues.append(Issue("error", "XLSX_DUPLICATE_ID", f"File QR {label}: định danh {identifier} bị trùng tại dòng {rows}."))
+            if identifier.startswith("row:"):
+                rows = ", ".join(str(value.excel_row) for value in values)
+                issues.append(Issue("error", "XLSX_DUPLICATE_ROW", f"File QR {label}: có nhiều bản ghi tại dòng {rows}."))
+            else:
+                rows = ", ".join(str(value.excel_row) for value in values)
+                issues.append(Issue("error", "XLSX_DUPLICATE_ID", f"File QR {label}: định danh {identifier} bị trùng tại dòng {rows}."))
         else:
             result[identifier] = values[0]
     return result
 
 
 def _auxiliary_data_matches(candidate: CandidateRecord, payment: PaymentRecord) -> bool:
+    """So khớp khi CCCD trong QR rỗng (dữ liệu cũ).
+
+    Yêu cầu: tên + ngày sinh + hạng đều khớp. Ngày sinh và hạng là hai trường
+    có thể trùng giữa nhiều học viên, nên tool CHỈ ghép fallback khi bộ ba
+    khớp với đúng một học viên duy nhất.
+    """
     candidate_class = normalize_license_class(candidate.license_class)
     payment_class = normalize_license_class(payment.license_class)
+    name_matches = normalize_name(candidate.name) == normalize_name(payment.name)
     return bool(
-        candidate.date_of_birth
+        name_matches
+        and candidate.date_of_birth
         and candidate.date_of_birth == payment.date_of_birth
         and candidate_class
         and candidate_class == payment_class
@@ -51,10 +66,13 @@ def _auxiliary_data_matches(candidate: CandidateRecord, payment: PaymentRecord) 
 
 
 def _payment_auxiliary_data_matches(reference: PaymentRecord, payment: PaymentRecord) -> bool:
+    """Phiên bản khi không có BBTH: CCCD trong QR rỗng và file khác đã có CCCD."""
     reference_class = normalize_license_class(reference.license_class)
     payment_class = normalize_license_class(payment.license_class)
+    name_matches = normalize_name(reference.name) == normalize_name(payment.name)
     return bool(
-        reference.date_of_birth
+        name_matches
+        and reference.date_of_birth
         and reference.date_of_birth == payment.date_of_birth
         and reference_class
         and reference_class == payment_class
@@ -71,6 +89,56 @@ class _PaymentCluster:
         return {record.identifier for record in self.payments.values() if record.identifier}
 
 
+def _resolve_payment_to_candidate(
+    candidate_map: dict[str, CandidateRecord],
+    candidates: list[CandidateRecord],
+    payment: PaymentRecord,
+    label: str,
+    issues: list[Issue],
+) -> CandidateRecord | None:
+    """Tìm học viên tương ứng với QR.
+
+    Ưu tiên tuyệt đối: CCCD trong QR phải trùng CCCD trong BBTH.
+    Nếu QR không có CCCD (mã cũ), mới dùng fallback khi tên + ngày sinh + hạng
+    khớp duy nhất một học viên.
+    """
+    if payment.identifier:
+        candidate = candidate_map.get(payment.identifier)
+        if candidate is not None:
+            return candidate
+        # CCCD có nhưng không tìm được: báo lỗi và KHÔNG ghép.
+        issues.append(Issue(
+            "error",
+            "UNMATCHED_PAYMENT",
+            f"File QR {label}, dòng {payment.excel_row}: {payment.name} ({payment.raw_identifier}) "
+            "không có trong Biên bản tổng hợp.",
+        ))
+        return None
+
+    # QR không có CCCD → fallback theo tên + ngày sinh + hạng.
+    auxiliary_matches = [
+        item for item in candidates if _auxiliary_data_matches(item, payment)
+    ]
+    if len(auxiliary_matches) == 1:
+        return auxiliary_matches[0]
+    if len(auxiliary_matches) > 1:
+        sbds = ", ".join(item.sbd for item in auxiliary_matches)
+        issues.append(Issue(
+            "error",
+            "AMBIGUOUS_PAYMENT",
+            f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD, các học viên "
+            f"trùng tên/ngày sinh/hạng: {sbds}.",
+        ))
+        return None
+    issues.append(Issue(
+        "error",
+        "UNMATCHED_PAYMENT",
+        f"File QR {label}, dòng {payment.excel_row}: {payment.name} (không có CCCD) "
+        "không khớp học viên nào trong Biên bản tổng hợp.",
+    ))
+    return None
+
+
 def _assign_payment_records(
     candidate_map: dict[str, CandidateRecord],
     payment_map: dict[str, PaymentRecord],
@@ -79,44 +147,16 @@ def _assign_payment_records(
 ) -> dict[int, PaymentRecord]:
     assignments: dict[int, PaymentRecord] = {}
     candidates = list(candidate_map.values())
+    # Để có thể báo "trùng dòng QR cho cùng học viên", cần biết payment được
+    # gom vào cùng một trang BBTH; chỉ đánh dấu trùng khi payment.identifier
+    # rỗng (fallback) hoặc khi chính payment_map đã báo XLSX_DUPLICATE_ID.
 
     for payment in payment_map.values():
-        candidate = candidate_map.get(payment.identifier)
-        used_fallback = False
-        fallback_name_matches = False
-
+        candidate = _resolve_payment_to_candidate(
+            candidate_map, candidates, payment, label, issues
+        )
         if candidate is None:
-            auxiliary_matches = [item for item in candidates if _auxiliary_data_matches(item, payment)]
-            name_matches = [
-                item for item in auxiliary_matches
-                if normalize_name(item.name) == normalize_name(payment.name)
-            ]
-
-            if len(name_matches) == 1:
-                candidate = name_matches[0]
-                used_fallback = True
-                fallback_name_matches = True
-            elif len(name_matches) > 1 or (not name_matches and len(auxiliary_matches) > 1):
-                ambiguous = name_matches or auxiliary_matches
-                sbds = ", ".join(item.sbd for item in ambiguous)
-                issues.append(Issue(
-                    "error",
-                    "AMBIGUOUS_PAYMENT",
-                    f"File QR {label}, dòng {payment.excel_row}: không thể xác định duy nhất học viên "
-                    f"bằng ngày sinh và hạng thi; các SBD phù hợp: {sbds}.",
-                ))
-                continue
-            elif len(auxiliary_matches) == 1:
-                candidate = auxiliary_matches[0]
-                used_fallback = True
-            else:
-                issues.append(Issue(
-                    "error",
-                    "UNMATCHED_PAYMENT",
-                    f"File QR {label}, dòng {payment.excel_row}: {payment.name} ({payment.raw_identifier}) "
-                    "không có trong Biên bản tổng hợp và không khớp duy nhất theo ngày sinh, hạng thi.",
-                ))
-                continue
+            continue
 
         if candidate.page_index in assignments:
             previous = assignments[candidate.page_index]
@@ -129,14 +169,6 @@ def _assign_payment_records(
             continue
 
         assignments[candidate.page_index] = payment
-        if used_fallback:
-            matched_fields = "họ tên, ngày sinh và hạng thi" if fallback_name_matches else "ngày sinh và hạng thi"
-            issues.append(Issue(
-                "warning",
-                "IDENTIFIER_FALLBACK_MATCH",
-                f"File QR {label}, dòng {payment.excel_row}: định danh {payment.raw_identifier} khác BBTH "
-                f"{candidate.raw_identifier}; đã ghép với SBD {candidate.sbd} vì {matched_fields} trùng khớp.",
-            ))
 
     return assignments
 
@@ -150,20 +182,12 @@ def _validate_person(candidate: CandidateRecord, payment: PaymentRecord, label: 
     )
 
     if not name_matches:
-        if date_matches and class_matches:
-            issues.append(Issue(
-                "warning",
-                "PERSON_NAME_FALLBACK",
-                f"SBD {candidate.sbd}, định danh {candidate.identifier}: họ tên BBTH “{candidate.name}” "
-                f"khác file {label} “{payment.name}”, nhưng ngày sinh và hạng thi trùng khớp.",
-            ))
-        else:
-            issues.append(Issue(
-                "error",
-                "PERSON_NAME_MISMATCH",
-                f"SBD {candidate.sbd}, định danh {candidate.identifier}: họ tên BBTH “{candidate.name}” "
-                f"khác file {label} “{payment.name}”.",
-            ))
+        issues.append(Issue(
+            "error",
+            "PERSON_NAME_MISMATCH",
+            f"SBD {candidate.sbd}, định danh {candidate.identifier}: họ tên BBTH “{candidate.name}” "
+            f"khác file {label} “{payment.name}”.",
+        ))
     if not date_matches:
         issues.append(Issue(
             "error",
@@ -197,7 +221,7 @@ def match_records(
     gplx_assignments = _assign_payment_records(candidate_map, gplx_map, "GPLX", issues)
 
     matches: list[MatchedCandidate] = []
-    for candidate in sorted(candidates, key=lambda item: item.page_index):
+    for candidate in sorted(candidates, key=lambda item: alphabet_sort_key(item.name)):
         mon2 = mon2_assignments.get(candidate.page_index)
         mon3 = mon3_assignments.get(candidate.page_index)
         gplx = gplx_assignments.get(candidate.page_index)
@@ -218,57 +242,18 @@ def match_records(
     return matches, issues
 
 
-def _validate_workbook_person(
-    reference: PaymentRecord,
-    payment: PaymentRecord,
-    label: str,
-    issues: list[Issue],
-) -> None:
-    name_matches = normalize_name(reference.name) == normalize_name(payment.name)
-    date_matches = reference.date_of_birth == payment.date_of_birth
-    class_matches = (
-        bool(normalize_license_class(reference.license_class))
-        and normalize_license_class(reference.license_class) == normalize_license_class(payment.license_class)
-    )
-    person = reference.name or reference.raw_identifier
-
-    if not name_matches:
-        if date_matches and class_matches:
-            issues.append(Issue(
-                "warning",
-                "WORKBOOK_NAME_FALLBACK",
-                f"Học viên {person}: họ tên giữa các file Excel khác nhau tại file {label}, "
-                "nhưng ngày sinh và hạng thi trùng khớp.",
-            ))
-        else:
-            issues.append(Issue(
-                "error",
-                "WORKBOOK_NAME_MISMATCH",
-                f"Học viên {person}: họ tên không khớp với file {label} dòng {payment.excel_row}.",
-            ))
-    if not date_matches:
-        issues.append(Issue(
-            "error",
-            "WORKBOOK_DOB_MISMATCH",
-            f"Học viên {person}: ngày sinh {reference.date_of_birth} khác file {label} "
-            f"{payment.date_of_birth}.",
-        ))
-    if not class_matches:
-        issues.append(Issue(
-            "error",
-            "WORKBOOK_CLASS_MISMATCH",
-            f"Học viên {person}: hạng thi {reference.license_class} khác file {label} "
-            f"{payment.license_class}.",
-        ))
-
-
 def match_payment_workbooks(
     mon2_records: list[PaymentRecord],
     gplx_records: list[PaymentRecord],
     mon3_records: list[PaymentRecord] | None = None,
     initial_issues: list[Issue] | None = None,
 ) -> tuple[list[MatchedCandidate], list[Issue]]:
-    """Hợp nhất học viên từ các file QR khi không có Biên bản tổng hợp."""
+    """Hợp nhất học viên từ các file QR khi không có Biên bản tổng hợp.
+
+    CCCD là khoá duy nhất: cùng CCCD → cùng một học viên. Khi QR không có CCCD
+    (dữ liệu cũ) mới dùng fallback theo tên + ngày sinh + hạng và bắt buộc khớp
+    duy nhất một cụm.
+    """
     issues = list(initial_issues or [])
     mon2_map = _unique_payment_map(mon2_records, "Môn 2", issues)
     mon3_map = _unique_payment_map(mon3_records or [], "Môn 3", issues)
@@ -283,73 +268,75 @@ def match_payment_workbooks(
     )
     for label, records in sources:
         for payment in records:
-            exact_matches = [cluster for cluster in clusters if payment.identifier in cluster.identifiers]
-            cluster: _PaymentCluster | None = None
+            if payment.identifier:
+                exact_matches = [
+                    cluster for cluster in clusters if payment.identifier in cluster.identifiers
+                ]
+                if len(exact_matches) == 1:
+                    cluster = exact_matches[0]
+                else:
+                    cluster = None
+            else:
+                cluster = None
+
             used_fallback = False
             fallback_name_matches = False
 
-            if len(exact_matches) == 1:
-                cluster = exact_matches[0]
-            elif len(exact_matches) > 1:
-                issues.append(Issue(
-                    "error",
-                    "AMBIGUOUS_WORKBOOK_ID",
-                    f"File QR {label}, dòng {payment.excel_row}: định danh {payment.raw_identifier} "
-                    "đang thuộc nhiều học viên đã hợp nhất.",
-                ))
-                continue
-            else:
-                auxiliary_matches = [
-                    item for item in clusters
-                    if payment.kind not in item.payments
-                    if _payment_auxiliary_data_matches(item.reference, payment)
-                ]
-                name_matches = [
-                    item for item in auxiliary_matches
-                    if normalize_name(item.reference.name) == normalize_name(payment.name)
-                ]
-                if len(name_matches) == 1:
-                    cluster = name_matches[0]
-                    used_fallback = True
-                    fallback_name_matches = True
-                elif len(name_matches) > 1 or (not name_matches and len(auxiliary_matches) > 1):
-                    issues.append(Issue(
-                        "error",
-                        "AMBIGUOUS_WORKBOOK_PERSON",
-                        f"File QR {label}, dòng {payment.excel_row}: không thể xác định duy nhất học viên "
-                        "bằng ngày sinh và hạng thi.",
-                    ))
-                    continue
-                elif len(auxiliary_matches) == 1:
-                    cluster = auxiliary_matches[0]
-                    used_fallback = True
-
             if cluster is None:
-                clusters.append(_PaymentCluster(reference=payment, payments={payment.kind: payment}))
-                continue
+                if payment.identifier:
+                    # CCCD mới: tạo cụm mới (đã gán payments[payment.kind] rồi, bỏ qua kiểm tra bên dưới).
+                    clusters.append(_PaymentCluster(reference=payment, payments={payment.kind: payment}))
+                    continue
+                else:
+                    # Không có CCCD: fallback theo tên + ngày sinh + hạng.
+                    auxiliary_matches = [
+                        item for item in clusters
+                        if payment.kind not in item.payments
+                        if _payment_auxiliary_data_matches(item.reference, payment)
+                    ]
+                    if len(auxiliary_matches) == 1:
+                        cluster = auxiliary_matches[0]
+                        used_fallback = True
+                        fallback_name_matches = True
+                    elif len(auxiliary_matches) > 1:
+                        issues.append(Issue(
+                            "error",
+                            "AMBIGUOUS_WORKBOOK_PERSON",
+                            f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD và có "
+                            "nhiều học viên đã hợp nhất trùng tên/ngày sinh/hạng.",
+                        ))
+                        continue
+                    else:
+                        clusters.append(_PaymentCluster(reference=payment, payments={payment.kind: payment}))
+                        continue
+
             if payment.kind in cluster.payments:
                 previous = cluster.payments[payment.kind]
                 issues.append(Issue(
                     "error",
                     "MULTIPLE_WORKBOOK_PAYMENT",
                     f"File QR {label}: các dòng {previous.excel_row} và {payment.excel_row} cùng thuộc "
-                    f"học viên {cluster.reference.name}.",
+                    f"học viên {cluster.reference.name} (CCCD {cluster.reference.raw_identifier}).",
                 ))
                 continue
 
             cluster.payments[payment.kind] = payment
             if used_fallback:
-                matched_fields = "họ tên, ngày sinh và hạng thi" if fallback_name_matches else "ngày sinh và hạng thi"
+                matched_fields = "họ tên, ngày sinh và hạng thi"
                 issues.append(Issue(
                     "warning",
                     "WORKBOOK_IDENTIFIER_FALLBACK",
-                    f"File QR {label}, dòng {payment.excel_row}: định danh {payment.raw_identifier} khác "
-                    f"{cluster.reference.raw_identifier}; đã hợp nhất vì {matched_fields} trùng khớp.",
+                    f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD, đã hợp nhất vì "
+                    f"{matched_fields} trùng khớp với học viên {cluster.reference.name} "
+                    f"(CCCD {cluster.reference.raw_identifier}).",
                 ))
 
     matches: list[MatchedCandidate] = []
     labels = {"mon2": "Môn 2", "mon3": "Môn 3", "gplx": "GPLX"}
-    for page_index, cluster in enumerate(clusters, start=1):
+    # Sắp xếp cụm theo alphabet Tên → Họ trước khi gán page_index để thứ tự
+    # trên PDF khớp với danh sách đầu vào.
+    sorted_clusters = sorted(clusters, key=lambda c: alphabet_sort_key(c.reference.name))
+    for page_index, cluster in enumerate(sorted_clusters, start=1):
         reference = cluster.reference
         candidate = CandidateRecord(
             page_index=page_index,
@@ -371,3 +358,39 @@ def match_payment_workbooks(
         ))
 
     return matches, issues
+
+
+def _validate_workbook_person(
+    reference: PaymentRecord,
+    payment: PaymentRecord,
+    label: str,
+    issues: list[Issue],
+) -> None:
+    name_matches = normalize_name(reference.name) == normalize_name(payment.name)
+    date_matches = reference.date_of_birth == payment.date_of_birth
+    class_matches = (
+        bool(normalize_license_class(reference.license_class))
+        and normalize_license_class(reference.license_class) == normalize_license_class(payment.license_class)
+    )
+    person = reference.name or reference.raw_identifier
+
+    if not name_matches:
+        issues.append(Issue(
+            "error",
+            "WORKBOOK_NAME_MISMATCH",
+            f"Học viên {person}: họ tên không khớp với file {label} dòng {payment.excel_row}.",
+        ))
+    if not date_matches:
+        issues.append(Issue(
+            "error",
+            "WORKBOOK_DOB_MISMATCH",
+            f"Học viên {person}: ngày sinh {reference.date_of_birth} khác file {label} "
+            f"{payment.date_of_birth}.",
+        ))
+    if not class_matches:
+        issues.append(Issue(
+            "error",
+            "WORKBOOK_CLASS_MISMATCH",
+            f"Học viên {person}: hạng thi {reference.license_class} khác file {label} "
+            f"{payment.license_class}.",
+        ))

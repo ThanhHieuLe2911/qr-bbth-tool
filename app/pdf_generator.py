@@ -303,6 +303,12 @@ def generate_duplex_pdf(
         if progress:
             progress(0, "Bắt đầu tạo mặt sau QR...")
         back_buffer = _build_back_pdf(matches, progress)
+        # Tool sắp xếp theo alphabet, nên page_index của matches không còn
+        # trùng với page_index của BBTH. Ghép hai mặt theo CCCD khi đọc được
+        # từ BBTH; nếu không đọc được CCCD (PDF giả, font không nhúng) thì
+        # giữ thứ tự trang như cũ.
+        from .pdf_reader import _extract_candidate  # tránh vòng tròn import
+
         front_reader = PdfReader(str(bbth_path), strict=False)
         back_reader = PdfReader(back_buffer, strict=False)
         if len(front_reader.pages) != len(matches):
@@ -312,6 +318,16 @@ def generate_duplex_pdf(
         if len(back_reader.pages) != len(matches):
             raise PdfGenerationError("Số trang mặt sau được tạo không chính xác.")
 
+        front_by_identifier: dict[str, int] = {}
+        for page_index, page in enumerate(front_reader.pages):
+            try:
+                text = page.extract_text() or ""
+            except Exception:
+                continue
+            candidate = _extract_candidate(text, page_index)
+            if candidate.identifier and candidate.identifier not in front_by_identifier:
+                front_by_identifier[candidate.identifier] = page_index
+
         writer = PdfWriter()
         writer.add_metadata({
             "/Title": "Biên bản tổng hợp kèm mã QR thanh toán",
@@ -319,8 +335,21 @@ def generate_duplex_pdf(
             "/Subject": "In hai mặt A4 - lật theo cạnh dài",
         })
         total = len(matches)
-        for index in range(total):
-            writer.add_page(front_reader.pages[index])
+        # Khi nhiều học viên đều có CCCD đọc được từ BBTH thì ưu tiên ghép
+        # theo CCCD (vì alphabet làm lệch page_index). Ngược lại giữ theo
+        # page_index như phiên bản cũ.
+        use_identifier_lookup = len(front_by_identifier) >= len(matches) * 0.8
+        for index, match in enumerate(matches):
+            if use_identifier_lookup:
+                front_page = front_by_identifier.get(match.candidate.identifier)
+                if front_page is None:
+                    raise PdfGenerationError(
+                        f"Không tìm thấy trang BBTH cho học viên {match.candidate.name} "
+                        f"(CCCD {match.candidate.raw_identifier})."
+                    )
+            else:
+                front_page = index
+            writer.add_page(front_reader.pages[front_page])
             writer.add_page(back_reader.pages[index])
             completed = index + 1
             if progress and (completed == total or completed % 10 == 0):

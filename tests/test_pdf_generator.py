@@ -110,7 +110,13 @@ class PdfGeneratorTests(unittest.TestCase):
             front_path = Path(directory) / "front.pdf"
             output_path = Path(directory) / "output.pdf"
             front = canvas.Canvas(str(front_path), pagesize=A4)
+            # File BBTH phải có đầy đủ CCCD để tool tra cứu đúng trang.
             front.drawString(72, 760, "FRONT PAGE")
+            front.drawString(72, 720, "SBD: 1")
+            front.drawString(72, 700, "Họ và tên thí sinh: NGUYỄN VĂN A")
+            front.drawString(72, 680, "Ngày tháng năm sinh: 01/01/2000")
+            front.drawString(72, 660, "Số định danh: 001204048906")
+            front.drawString(72, 640, "Sát hạch giấy phép lái xe hạng: A1")
             front.save()
 
             pages = generate_duplex_pdf(front_path, output_path, [match])
@@ -149,6 +155,11 @@ class PdfGeneratorTests(unittest.TestCase):
             output_path = Path(directory) / "output.pdf"
             front = canvas.Canvas(str(front_path), pagesize=A4)
             front.drawString(72, 760, "FRONT PAGE")
+            front.drawString(72, 720, "SBD: 1")
+            front.drawString(72, 700, "Họ và tên thí sinh: NGUYỄN VĂN A")
+            front.drawString(72, 680, "Ngày tháng năm sinh: 01/01/2000")
+            front.drawString(72, 660, "Số định danh: 001204048906")
+            front.drawString(72, 640, "Sát hạch giấy phép lái xe hạng: A1")
             front.save()
 
             pages = generate_duplex_pdf(front_path, output_path, [match])

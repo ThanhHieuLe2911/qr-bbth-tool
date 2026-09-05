@@ -57,7 +57,6 @@ class ToolService:
             )
         matches, issues = classify_payment_purposes(
             matches,
-            mon3_enabled=mon3 is not None,
             initial_issues=issues,
         )
         signatures = tuple(InputSignature.from_path(path) for path in (bbth, mon2, mon3, gplx) if path)

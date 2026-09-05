@@ -26,6 +26,23 @@ def payment(
     )
 
 
+def payment_without_id(kind: str, name: str = "NGUYỄN VĂN A", license_class: str = "A1") -> PaymentRecord:
+    """Mô phỏng QR cũ không có CCCD."""
+    return PaymentRecord(
+        kind=kind,  # type: ignore[arg-type]
+        source_file=Path("source.xlsx"),
+        excel_row=2,
+        stt="1",
+        name=name,
+        date_of_birth="01/01/2000",
+        raw_identifier="",
+        identifier="",
+        license_class=license_class,
+        amount="70.000" if kind == "mon2" else "115.000",
+        image_bytes=b"image",
+    )
+
+
 class MatchingTests(unittest.TestCase):
     def setUp(self) -> None:
         self.candidate = CandidateRecord(
@@ -67,39 +84,40 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(matches[0].qr_count, 1)
         self.assertEqual(issues, [])
 
-    def test_name_mismatch_is_accepted_when_dob_and_class_match(self) -> None:
+    def test_name_mismatch_blocks_when_auxiliary_data_differs(self) -> None:
         _, issues = match_records(
             [self.candidate],
             [],
             [payment("gplx", "001204048906", name="NGUYỄN VĂN B")],
         )
-        self.assertTrue(any(issue.code == "PERSON_NAME_FALLBACK" for issue in issues))
-        self.assertFalse(any(issue.severity == "error" for issue in issues))
-
-    def test_name_mismatch_blocks_when_auxiliary_data_differs(self) -> None:
-        _, issues = match_records(
-            [self.candidate],
-            [],
-            [payment("gplx", "001204048906", name="NGUYỄN VĂN B", license_class="B")],
-        )
         self.assertTrue(any(issue.code == "PERSON_NAME_MISMATCH" for issue in issues))
-        self.assertTrue(any(issue.code == "PERSON_CLASS_MISMATCH" for issue in issues))
 
-    def test_old_identifier_matches_by_name_dob_and_class(self) -> None:
-        matches, issues = match_records(
+    def test_different_cccd_blocks_match(self) -> None:
+        """CCCD khác nhau → không được ghép dù trùng tên/ngày sinh/hạng."""
+        _, issues = match_records(
             [self.candidate],
             [],
             [payment("gplx", "079200001234")],
         )
+        self.assertFalse(any(issue.code == "IDENTIFIER_FALLBACK_MATCH" for issue in issues))
+        self.assertTrue(any(issue.code == "UNMATCHED_PAYMENT" for issue in issues))
+
+    def test_missing_identifier_falls_back_to_name_dob_class(self) -> None:
+        """QR không có CCCD → fallback, chỉ ghép khi khớp duy nhất."""
+        matches, issues = match_records(
+            [self.candidate],
+            [],
+            [payment_without_id("gplx")],
+        )
         self.assertEqual(matches[0].qr_count, 1)
-        self.assertTrue(any(issue.code == "IDENTIFIER_FALLBACK_MATCH" for issue in issues))
         self.assertFalse(any(issue.severity == "error" for issue in issues))
 
-    def test_fallback_blocks_when_dob_and_class_are_ambiguous(self) -> None:
+    def test_missing_identifier_ambiguous_when_two_match(self) -> None:
+        """QR không có CCCD nhưng có hai học viên trùng tên/ngày sinh/hạng → báo lỗi."""
         second_candidate = CandidateRecord(
             page_index=2,
             sbd="2",
-            name="TRẦN VĂN B",
+            name="NGUYỄN VĂN A",
             date_of_birth="01/01/2000",
             raw_identifier="001204048907",
             identifier="001204048907",
@@ -108,7 +126,7 @@ class MatchingTests(unittest.TestCase):
         _, issues = match_records(
             [self.candidate, second_candidate],
             [],
-            [payment("gplx", "079200001234", name="LÊ VĂN C")],
+            [payment_without_id("gplx")],
         )
         self.assertTrue(any(issue.code == "AMBIGUOUS_PAYMENT" for issue in issues))
 
@@ -123,15 +141,17 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(matches[0].candidate.name, "NGUYỄN VĂN A")
         self.assertEqual(issues, [])
 
-    def test_workbooks_merge_old_and_new_identifier(self) -> None:
+    def test_workbooks_with_different_cccd_create_two_people(self) -> None:
+        """Trước đây tool ghép BÙI VĂN HẢI BÌNH (CCCD 030206016548) với LÊ ĐÌNH KHẢI
+        chỉ vì trùng ngày sinh + hạng. Logic mới: hai CCCD khác nhau → hai người,
+        không phát sinh lỗi."""
         matches, issues = match_payment_workbooks(
-            [payment("mon2", "000281236352")],
-            [payment("gplx", "074300004881")],
+            [payment("mon2", "030206016548")],
+            [payment("gplx", "038206027492")],
         )
-        self.assertEqual(len(matches), 1)
-        self.assertEqual(matches[0].qr_count, 2)
-        self.assertTrue(any(issue.code == "WORKBOOK_IDENTIFIER_FALLBACK" for issue in issues))
-        self.assertFalse(any(issue.severity == "error" for issue in issues))
+        self.assertEqual(len(matches), 2)
+        # Không có lỗi liên quan đến việc ghép nhầm CCCD khác.
+        self.assertFalse(any(issue.code in {"WORKBOOK_IDENTIFIER_FALLBACK", "AMBIGUOUS_WORKBOOK_PERSON"} for issue in issues))
 
     def test_same_source_people_with_same_name_dob_and_class_stay_separate(self) -> None:
         matches, issues = match_payment_workbooks(

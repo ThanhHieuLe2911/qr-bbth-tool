@@ -2,7 +2,12 @@ import unittest
 from pathlib import Path
 
 from app.models import CandidateRecord, MatchedCandidate, PaymentRecord
-from app.payment_rules import classify_payment_purposes
+from app.payment_rules import (
+    HINH_FEE,
+    DUONG_TRUONG_FEE,
+    GPLX_FEE,
+    classify_payment_purposes,
+)
 
 
 def payment(kind: str, identifier: str, amount: str, license_class: str = "B") -> PaymentRecord:
@@ -42,78 +47,67 @@ def matched(
     return MatchedCandidate(candidate=candidate, mon2=mon2, mon3=mon3, gplx=gplx)
 
 
+def format_amount(value: int) -> str:
+    return f"{value:,}".replace(",", ".")
+
+
 class PaymentRulesTests(unittest.TestCase):
-    def test_learns_changed_road_fee_and_classifies_mon2(self) -> None:
-        full_id = "001204048900"
-        two_subject_id = "001204048901"
-        full = matched(
-            full_id,
-            mon2=payment("mon2", full_id, "200.000"),
-            mon3=payment("mon3", full_id, "100.000"),
-            gplx=payment("gplx", full_id, "115.000"),
+    def test_automobile_amount_classifies_correctly(self) -> None:
+        identifier = "001204048900"
+        match = matched(
+            identifier,
+            mon2=payment("mon2", identifier, format_amount(HINH_FEE)),
+            mon3=payment("mon3", identifier, format_amount(DUONG_TRUONG_FEE)),
+            gplx=payment("gplx", identifier, format_amount(GPLX_FEE)),
         )
-        two_subject = matched(
-            two_subject_id,
-            mon2=payment("mon2", two_subject_id, "100.000"),
-            gplx=payment("gplx", two_subject_id, "115.000"),
-        )
-
-        classified, issues = classify_payment_purposes([full, two_subject], mon3_enabled=True)
-
+        classified, issues = classify_payment_purposes([match])
         self.assertEqual(classified[0].mon2.purpose, "hinh")  # type: ignore[union-attr]
         self.assertEqual(classified[0].mon3.purpose, "duong_truong")  # type: ignore[union-attr]
-        self.assertEqual(classified[1].mon2.purpose, "duong_truong")  # type: ignore[union-attr]
+        self.assertEqual(classified[0].gplx.purpose, "gplx")  # type: ignore[union-attr]
         self.assertFalse(any(issue.severity == "error" for issue in issues))
 
-    def test_duplicate_road_payment_blocks_export(self) -> None:
+    def test_motorcycle_amount_classifies_thuc_hanh(self) -> None:
         identifier = "001204048900"
         match = matched(
             identifier,
-            mon2=payment("mon2", identifier, "100.000"),
-            mon3=payment("mon3", identifier, "100.000"),
-            gplx=payment("gplx", identifier, "115.000"),
+            mon2=payment("mon2", identifier, format_amount(HINH_FEE), license_class="A1m"),
+            gplx=payment("gplx", identifier, format_amount(GPLX_FEE), license_class="A1m"),
         )
-
-        _, issues = classify_payment_purposes([match], mon3_enabled=True)
-
-        self.assertTrue(any(issue.code == "DUPLICATE_PAYMENT_PURPOSE" for issue in issues))
-
-    def test_motorcycle_mon2_is_practical_fee_without_mon3(self) -> None:
-        identifier = "001204048900"
-        match = matched(
-            identifier,
-            mon2=payment("mon2", identifier, "70.000", license_class="A1m"),
-            gplx=payment("gplx", identifier, "115.000", license_class="A1m"),
-        )
-
-        classified, issues = classify_payment_purposes([match], mon3_enabled=False)
-
+        classified, issues = classify_payment_purposes([match])
         self.assertEqual(classified[0].mon2.purpose, "thuc_hanh")  # type: ignore[union-attr]
         self.assertFalse(any(issue.severity == "error" for issue in issues))
 
-    def test_automobile_without_mon3_cannot_be_classified_safely(self) -> None:
+    def test_mon2_with_gplx_amount_is_gplx(self) -> None:
+        """Trường hợp NGUYỄN TUẤN ANH: QR ở Mon 2 nhưng mệnh giá 115k → GPLX."""
+        identifier = "096092007434"
+        match = matched(
+            identifier,
+            mon2=payment("mon2", identifier, format_amount(GPLX_FEE)),
+        )
+        classified, issues = classify_payment_purposes([match])
+        self.assertEqual(classified[0].mon2.purpose, "gplx")  # type: ignore[union-attr]
+        self.assertFalse(any(issue.severity == "error" for issue in issues))
+
+    def test_unrecognized_amount_reports_error(self) -> None:
         identifier = "001204048900"
         match = matched(
             identifier,
-            mon2=payment("mon2", identifier, "100.000"),
-            gplx=payment("gplx", identifier, "115.000"),
+            mon2=payment("mon2", identifier, "200.000"),
+            gplx=payment("gplx", identifier, format_amount(GPLX_FEE)),
         )
+        _, issues = classify_payment_purposes([match])
+        self.assertTrue(any(issue.code == "UNRECOGNIZED_QR_AMOUNT" for issue in issues))
 
-        _, issues = classify_payment_purposes([match], mon3_enabled=False)
-
-        self.assertTrue(any(issue.code == "MISSING_ROAD_FEE_SOURCE" for issue in issues))
-
-    def test_multiple_road_fees_for_same_class_are_ambiguous(self) -> None:
-        first_id = "001204048900"
-        second_id = "001204048901"
-        matches = [
-            matched(first_id, mon3=payment("mon3", first_id, "100.000")),
-            matched(second_id, mon3=payment("mon3", second_id, "120.000")),
-        ]
-
-        _, issues = classify_payment_purposes(matches, mon3_enabled=True)
-
-        self.assertTrue(any(issue.code == "AMBIGUOUS_ROAD_FEE" for issue in issues))
+    def test_duplicate_purpose_blocks_export(self) -> None:
+        identifier = "001204048900"
+        # Hai QR đều 115k → trùng GPLX.
+        match = matched(
+            identifier,
+            mon2=payment("mon2", identifier, format_amount(GPLX_FEE)),
+            gplx=payment("gplx", identifier, format_amount(GPLX_FEE)),
+        )
+        _, issues = classify_payment_purposes([match])
+        self.assertTrue(any(issue.code == "DUPLICATE_PAYMENT_PURPOSE" for issue in issues))
 
 
 if __name__ == "__main__":

@@ -97,3 +97,28 @@ def ensure_supported_file(path: Path, extension: str, label: str) -> None:
         raise FileNotFoundError(f"Không tìm thấy {label}: {path}")
     if path.suffix.lower() != extension.lower():
         raise ValueError(f"{label} phải là file {extension}: {path.name}")
+
+
+def alphabet_sort_key(name: str) -> str:
+    """Khoá sắp xếp theo alphabet kiểu Việt Nam: ưu tiên Tên, sau đó Họ.
+
+    Ví dụ:
+        "LÊ MAI HOÀI AN"      → "AN LE MAI HOAI"
+        "NGUYỄN HOÀI AN"      → "AN NGUYEN HOAI"
+        "LÊ TUẤN ANH"         → "ANH LE TUAN"
+        "VŨ THỊ NGỌC ÁNH"     → "ANH VU THI NGOC"
+
+    Trả về chuỗi đã được bỏ dấu, viết hoa, gộp khoảng trắng, có dạng
+    "TÊN HỌ ĐỆM" để các tên giống nhau (AN, ANH, ÁNH...) được gom cụm,
+    bên trong cụm lại sắp xếp theo họ.
+    """
+    parts = normalize_spaces(name).split(" ")
+    if not parts or parts == [""]:
+        return ""
+    normalized = normalize_name(name)
+    normalized_parts = normalized.split(" ")
+    if not normalized_parts or normalized_parts == [""]:
+        return ""
+    given_name = normalized_parts[-1]
+    family_and_middle = " ".join(normalized_parts[:-1])
+    return f"{given_name} {family_and_middle}"
