@@ -4,7 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .models import CandidateRecord, Issue, MatchedCandidate, PaymentKind, PaymentRecord
-from .utils import alphabet_sort_key, normalize_license_class, normalize_name
+from .utils import alphabet_sort_key, normalize_license_class, normalize_name, numeric_stt_sort_key
 
 
 def _unique_candidate_map(records: list[CandidateRecord], issues: list[Issue]) -> dict[str, CandidateRecord]:
@@ -221,7 +221,15 @@ def match_records(
     gplx_assignments = _assign_payment_records(candidate_map, gplx_map, "GPLX", issues)
 
     matches: list[MatchedCandidate] = []
-    for candidate in sorted(candidates, key=lambda item: alphabet_sort_key(item.name)):
+    # Ưu tiên xếp theo SBD từ file BBTH để thứ tự PDF khớp biên bản tổng hợp.
+    # Học viên thiếu SBD (lỗi BBTH) được đẩy xuống cuối và phụ sort theo alphabet.
+    for candidate in sorted(
+        candidates,
+        key=lambda item: (
+            int(item.sbd) if item.sbd.isdigit() else (1 << 30),
+            alphabet_sort_key(item.name),
+        ),
+    ):
         mon2 = mon2_assignments.get(candidate.page_index)
         mon3 = mon3_assignments.get(candidate.page_index)
         gplx = gplx_assignments.get(candidate.page_index)
@@ -266,50 +274,86 @@ def match_payment_workbooks(
         ("Môn 3", list(mon3_map.values())),
         ("Môn 2", list(mon2_map.values())),
     )
+    # Xử lý theo hai pass:
+    # Pass 1: gom các QR có CCCD thành cụm (CCCD là khoá chính).
+    # Pass 2: gom các QR không CCCD vào cụm có CCCD trùng phụ trợ;
+    #         nếu không có, mới tạo cụm mới (cụm không CCCD).
+    id_payments: list[tuple[str, PaymentRecord]] = []
+    no_id_payments: list[PaymentRecord] = []
     for label, records in sources:
         for payment in records:
             if payment.identifier:
-                exact_matches = [
-                    cluster for cluster in clusters if payment.identifier in cluster.identifiers
-                ]
-                if len(exact_matches) == 1:
-                    cluster = exact_matches[0]
-                else:
-                    cluster = None
+                id_payments.append((label, payment))
             else:
-                cluster = None
+                no_id_payments.append(payment)
 
-            used_fallback = False
-            fallback_name_matches = False
-
-            if cluster is None:
-                if payment.identifier:
-                    # CCCD mới: tạo cụm mới (đã gán payments[payment.kind] rồi, bỏ qua kiểm tra bên dưới).
-                    clusters.append(_PaymentCluster(reference=payment, payments={payment.kind: payment}))
-                    continue
-                else:
-                    # Không có CCCD: fallback theo tên + ngày sinh + hạng.
-                    auxiliary_matches = [
-                        item for item in clusters
-                        if payment.kind not in item.payments
-                        if _payment_auxiliary_data_matches(item.reference, payment)
-                    ]
-                    if len(auxiliary_matches) == 1:
-                        cluster = auxiliary_matches[0]
-                        used_fallback = True
-                        fallback_name_matches = True
-                    elif len(auxiliary_matches) > 1:
+    for label, payment in id_payments:
+        exact_matches = [
+            cluster for cluster in clusters if payment.identifier in cluster.identifiers
+        ]
+        if len(exact_matches) >= 1:
+            cluster = exact_matches[0]
+            # Trước khi dùng cluster có CCCD, gộp mọi cụm không CCCD cùng phụ trợ.
+            orphans = [
+                item for item in clusters
+                if item is not cluster
+                and not item.reference.identifier
+                and _payment_auxiliary_data_matches(cluster.reference, item.reference)
+            ]
+            for orphan in orphans:
+                for kind, qr in orphan.payments.items():
+                    if kind in cluster.payments:
                         issues.append(Issue(
                             "error",
-                            "AMBIGUOUS_WORKBOOK_PERSON",
-                            f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD và có "
-                            "nhiều học viên đã hợp nhất trùng tên/ngày sinh/hạng.",
+                            "MULTIPLE_WORKBOOK_PAYMENT",
+                            f"File QR {label}: dòng {cluster.payments[kind].excel_row} "
+                            f"và dòng {qr.excel_row} cùng thuộc học viên "
+                            f"{cluster.reference.name} (CCCD {cluster.reference.raw_identifier}).",
                         ))
                         continue
-                    else:
-                        clusters.append(_PaymentCluster(reference=payment, payments={payment.kind: payment}))
+                    cluster.payments[kind] = qr
+                clusters.remove(orphan)
+        else:
+            # Trước khi tạo cụm mới, gộp mọi cụm không CCCD cùng phụ trợ.
+            cluster = _PaymentCluster(reference=payment, payments={payment.kind: payment})
+            orphans = [
+                item for item in clusters
+                if not item.reference.identifier
+                and _payment_auxiliary_data_matches(cluster.reference, item.reference)
+            ]
+            for orphan in orphans:
+                for kind, qr in orphan.payments.items():
+                    if kind in cluster.payments:
                         continue
+                    cluster.payments[kind] = qr
+                clusters.remove(orphan)
+            clusters.append(cluster)
+            continue
 
+        if payment.kind in cluster.payments:
+            previous = cluster.payments[payment.kind]
+            issues.append(Issue(
+                "error",
+                "MULTIPLE_WORKBOOK_PAYMENT",
+                f"File QR {label}: các dòng {previous.excel_row} và {payment.excel_row} cùng thuộc "
+                f"học viên {cluster.reference.name} (CCCD {cluster.reference.raw_identifier}).",
+            ))
+            continue
+        cluster.payments[payment.kind] = payment
+
+    # Pass 2: gom QR không CCCD vào cụm có CCCD trùng phụ trợ.
+    for payment in no_id_payments:
+        # Tìm label để ghi thông báo lỗi.
+        label = next(
+            (lbl for lbl, records in sources if payment in records),
+            "QR",
+        )
+        auxiliary_matches = [
+            item for item in clusters
+            if _payment_auxiliary_data_matches(item.reference, payment)
+        ]
+        if len(auxiliary_matches) == 1:
+            cluster = auxiliary_matches[0]
             if payment.kind in cluster.payments:
                 previous = cluster.payments[payment.kind]
                 issues.append(Issue(
@@ -319,23 +363,50 @@ def match_payment_workbooks(
                     f"học viên {cluster.reference.name} (CCCD {cluster.reference.raw_identifier}).",
                 ))
                 continue
-
             cluster.payments[payment.kind] = payment
-            if used_fallback:
-                matched_fields = "họ tên, ngày sinh và hạng thi"
-                issues.append(Issue(
-                    "warning",
-                    "WORKBOOK_IDENTIFIER_FALLBACK",
-                    f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD, đã hợp nhất vì "
-                    f"{matched_fields} trùng khớp với học viên {cluster.reference.name} "
-                    f"(CCCD {cluster.reference.raw_identifier}).",
-                ))
+            issues.append(Issue(
+                "warning",
+                "WORKBOOK_IDENTIFIER_FALLBACK",
+                f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD, đã hợp nhất vì "
+                "họ tên, ngày sinh và hạng thi trùng khớp với học viên "
+                f"{cluster.reference.name} (CCCD {cluster.reference.raw_identifier}).",
+            ))
+            continue
+        if len(auxiliary_matches) > 1:
+            issues.append(Issue(
+                "error",
+                "AMBIGUOUS_WORKBOOK_PERSON",
+                f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD và có "
+                "nhiều học viên đã hợp nhất trùng tên/ngày sinh/hạng.",
+            ))
+            # Bỏ qua QR này để tránh tạo cụm rác; người dùng sẽ cập nhật CCCD.
+            continue
+        # Không khớp cụm có CCCD nào: bỏ qua để tránh cụm rác không CCCD.
+        # Lý do: nếu không có cụm CCCD để ghép thì QR này nên được bổ sung CCCD
+        # thủ công; tạo cụm mới sẽ che giấu lỗi dữ liệu và làm sai STT trên PDF.
+        issues.append(Issue(
+            "warning",
+            "WORKBOOK_IDENTIFIER_FALLBACK",
+            f"File QR {label}, dòng {payment.excel_row}: QR không có CCCD và không khớp "
+            "học viên nào đã hợp nhất; bỏ qua để tránh tạo học viên ảo.",
+        ))
 
     matches: list[MatchedCandidate] = []
     labels = {"mon2": "Môn 2", "mon3": "Môn 3", "gplx": "GPLX"}
-    # Sắp xếp cụm theo alphabet Tên → Họ trước khi gán page_index để thứ tự
-    # trên PDF khớp với danh sách đầu vào.
-    sorted_clusters = sorted(clusters, key=lambda c: alphabet_sort_key(c.reference.name))
+
+    def _cluster_sort_key(cluster: "_PaymentCluster") -> tuple:
+        # Ưu tiên STT Môn 2 (vì Môn 2 là thứ tự sát hạch thật). Nếu cụm không
+        # có QR Môn 2 thì lần lượt thử Môn 3 rồi GPLX. Khi vẫn không có STT
+        # thì giữ thứ tự gặp trong file (index) và phụ sort theo alphabet.
+        for kind in ("mon2", "mon3", "gplx"):
+            payment = cluster.payments.get(kind)
+            if payment and payment.stt:
+                return (0, *numeric_stt_sort_key(payment.stt), alphabet_sort_key(cluster.reference.name))
+        return (1, cluster.reference.excel_row, alphabet_sort_key(cluster.reference.name))
+
+    # Sắp xếp cụm: ưu tiên STT Môn 2, fallback alphabet. Trước khi gán
+    # page_index để thứ tự trên PDF khớp với danh sách đầu vào.
+    sorted_clusters = sorted(clusters, key=_cluster_sort_key)
     for page_index, cluster in enumerate(sorted_clusters, start=1):
         reference = cluster.reference
         candidate = CandidateRecord(

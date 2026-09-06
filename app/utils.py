@@ -122,3 +122,23 @@ def alphabet_sort_key(name: str) -> str:
     given_name = normalized_parts[-1]
     family_and_middle = " ".join(normalized_parts[:-1])
     return f"{given_name} {family_and_middle}"
+
+
+def numeric_stt_sort_key(stt: str) -> tuple[int, str]:
+    """Khoá sắp xếp theo STT dạng số (ưu tiên số nguyên, fallback thứ tự gặp).
+
+    STT có thể ở các dạng: "1", "001", "1.0", "1/100". Trả về tuple:
+    - phần tử đầu: số nguyên (hoặc ``2**31`` nếu không phải số để đẩy xuống cuối);
+    - phần hai: chuỗi gốc để ổn định khi hai STT cùng không parse được.
+    """
+    text = normalize_spaces(stt)
+    if not text:
+        return (1 << 30, "")
+    match = re.search(r"\d+", text)
+    if not match:
+        return (1 << 30, text)
+    try:
+        value = int(match.group(0))
+    except ValueError:
+        return (1 << 30, text)
+    return (value, text)
