@@ -9,47 +9,48 @@
 
 ## Tính năng chính
 
-- Đối chiếu ưu tiên bằng số CCCD/định danh đã chuẩn hóa.
+- Đối chiếu ưu tiên tuyệt đối bằng số CCCD/định danh đã chuẩn hóa (không ghép hai số CCCD khác nhau để tránh ghép nhầm học viên).
 - Tự bổ sung số `0` đầu khi Excel làm mất số `0` của CCCD 12 chữ số.
 - Hỗ trợ định danh chữ-số như `EN 0744005`.
-- Hỗ trợ trường hợp BBTH dùng CMND cũ nhưng Excel dùng CCCD mới.
-- Khi CCCD hoặc họ tên khác nhau, kiểm tra bổ sung ngày sinh và hạng GPLX.
-- Chặn xuất nếu kết quả đối chiếu không xác định được duy nhất một học viên.
-- Đọc trực tiếp ảnh QR nhúng trong Excel, không tái tạo QR.
-- Kiểm tra file nguồn có bị thay đổi sau bước xác thực hay không.
-- Hoạt động hoàn toàn trên máy, không gửi dữ liệu học viên lên Internet.
+- Đối khớp chặt họ tên, ngày sinh và hạng GPLX giữa BBTH và các file QR; chặn xuất nếu có sai lệch hoặc trùng lặp.
+- Đọc trực tiếp ảnh QR nhúng trong Excel (parse `.xlsx` trực tiếp bằng `zipfile` + XML, không cần `openpyxl`), không tái tạo mã QR.
+- Kiểm tra file nguồn có bị thay đổi sau bước xác thực hay không trước khi xuất PDF.
+- Hoạt động hoàn toàn ngoại tuyến trên máy, không gửi dữ liệu học viên lên Internet.
 
 ## Quy tắc phân loại QR
 
-### Hồ sơ mô tô
+Ứng dụng phân loại mục đích QR dựa trên **mệnh giá tiền thực tế trên QR** kết hợp **hạng GPLX**, không phụ thuộc vào tên file nguồn (ví dụ: QR mệnh giá `115.000` đ nằm trong file Môn 2 vẫn được phân loại là lệ phí cấp GPLX).
 
-- Không chọn file Môn 3.
-- QR trong file Môn 2 được hiển thị là lệ phí sát hạch Thực hành.
-- QR GPLX được hiển thị là lệ phí cấp Giấy phép lái xe.
+### Hồ sơ mô tô (hạng bắt đầu bằng `A`, ví dụ `A1`, `A1m`, `A`)
 
-### Hồ sơ ô tô
+- Không chọn file Môn 3 (không có sát hạch Sa hình và Đường trường).
+- `70.000` đ → lệ phí sát hạch **Thực hành**.
+- `115.000` đ → lệ phí cấp **GPLX**.
 
-File Môn 3 là bắt buộc để ứng dụng nhận diện mức phí Đường trường theo từng hạng GPLX. Ứng dụng không hard-code số tiền:
+### Hồ sơ ô tô (các hạng còn lại: `B`, `B.01`, `B1`, `B2`, `C`, ...)
 
-1. Học mức phí Đường trường từ file Môn 3 theo từng hạng GPLX.
-2. QR trong file Môn 2 có số tiền bằng mức phí Đường trường vừa nhận diện sẽ được phân loại là Đường trường.
-3. QR trong file Môn 2 có số tiền khác mức phí Đường trường sẽ được phân loại là Hình.
-4. QR trong file GPLX luôn được phân loại là lệ phí cấp GPLX.
-
-Ví dụ, nếu Môn 3 có phí Đường trường là `100.000` đồng:
-
-- QR Môn 2 có số tiền `100.000` đồng → Đường trường.
-- QR Môn 2 có số tiền `200.000` đồng → Hình.
+- File Môn 3 là **tùy chọn** (chọn thêm khi trung tâm xuất file QR Môn 3 riêng).
+- `350.000` đ → lệ phí sát hạch **Hình**.
+- `80.000` đ → lệ phí sát hạch **Đường trường**.
+- `115.000` đ → lệ phí cấp **GPLX**.
 
 Ứng dụng chặn xuất nếu:
 
-- Một hạng GPLX có nhiều mức phí Đường trường trong file Môn 3.
-- Không đủ dữ liệu để phân biệt Hình và Đường trường.
-- Một học viên có nhiều QR cùng nội dung thanh toán.
+- Không đọc được số tiền hoặc mệnh giá không nằm trong các mức phí quy định trên.
+- Một học viên có từ hai QR trở lên cùng một nội dung thanh toán.
 
-## Thứ tự và bố cục QR
+> **Lưu ý khi phát triển/tùy biến cho đơn vị khác:**
+> - Các hằng số mệnh giá phí (`HINH_FEE`, `DUONG_TRUONG_FEE`, `THUC_HANH_FEE`, `GPLX_FEE`) nằm trong `app/payment_rules.py`.
+> - Tên cơ sở in trên trang QR (`TRAINING_CENTER_NAME`) nằm trong `app/pdf_generator.py`.
 
-QR được sắp xếp theo nội dung thực tế, không theo tên file nguồn:
+## Thứ tự học viên và bố cục QR
+
+Thứ tự học viên trong PDF kết quả:
+
+- **Có BBTH**: sắp xếp tăng dần theo **SBD** đọc từ BBTH.
+- **Không có BBTH**: sắp xếp tăng dần theo **STT** trong file QR (ưu tiên `Môn 2` → `Môn 3` → `GPLX`; nếu thiếu hoặc trùng STT thì sắp theo tên tiếng Việt).
+
+Thứ tự QR trên từng trang được sắp xếp theo nội dung thực tế, không theo tên file nguồn:
 
 ```text
 Hình/Thực hành → Đường trường → GPLX
@@ -80,7 +81,7 @@ Trang QR hiển thị:
 
 - Định dạng `.xlsx`.
 - QR Môn 2: bắt buộc.
-- QR Môn 3: bắt buộc với hồ sơ ô tô, không sử dụng với hồ sơ mô tô.
+- QR Môn 3: tùy chọn (dùng cho hồ sơ ô tô khi có file Môn 3 riêng; bỏ trống với hồ sơ mô tô).
 - QR cấp GPLX: bắt buộc.
 
 Các cột yêu cầu:
@@ -94,7 +95,32 @@ Số tiền
 Mã QR
 ```
 
-Ảnh QR phải được neo đúng dòng học viên trong cột `Mã QR`. Mỗi dòng dữ liệu phải có đúng một ảnh QR.
+*(Tùy chọn thêm cột `STT` để sắp xếp thứ tự học viên khi xuất ở chế độ không có BBTH.)*
+
+Ảnh QR phải là ảnh nhúng dạng drawing neo đúng dòng học viên trong cột `Mã QR` (không hỗ trợ ảnh kiểu *Place in Cell* của Excel 365). Mỗi dòng dữ liệu phải có đúng một ảnh QR.
+
+## Cấu trúc mã nguồn
+
+```text
+QR_BBTH_Tool/
+├── main.py                 # Điểm khởi chạy giao diện desktop (Tkinter)
+├── cli.py                  # Điểm khởi chạy dòng lệnh (CLI)
+├── app/
+│   ├── gui.py              # Giao diện người dùng Windows (Tkinter + worker thread)
+│   ├── service.py          # Điều phối validate và export (ToolService)
+│   ├── pdf_reader.py       # Đọc thông tin thí sinh từ PDF Biên bản tổng hợp
+│   ├── xlsx_reader.py      # Đọc bảng dữ liệu và ảnh QR trực tiếp từ .xlsx
+│   ├── matching.py         # Ghép học viên giữa BBTH/Excel và sắp xếp SBD/STT
+│   ├── payment_rules.py    # Quy định mệnh giá lệ phí và phân loại mục đích QR
+│   ├── pdf_generator.py    # Vẽ trang QR (ReportLab) và ghép PDF 2 mặt (pypdf)
+│   ├── models.py           # Các dataclass dữ liệu dùng chung
+│   └── utils.py            # Chuẩn hóa tên, ngày sinh, CCCD, hạng GPLX, số tiền
+├── assets/                 # Icon ứng dụng (.ico, .png)
+├── tests/                  # Bộ kiểm thử đơn vị (unittest / pytest)
+├── requirements.txt        # Danh sách thư viện Python cần cài
+├── run_tool.bat            # Script mở nhanh GUI bằng .venv trên Windows
+└── build_windows.bat       # Script chạy test và đóng gói QR_BBTH_Tool.exe
+```
 
 ## Cài đặt môi trường để sửa code
 
@@ -198,7 +224,7 @@ run_tool.bat
 Các bước sử dụng:
 
 1. Chọn QR Môn 2 và QR GPLX.
-2. Với hồ sơ ô tô, chọn thêm QR Môn 3.
+2. Với hồ sơ ô tô, chọn thêm QR Môn 3 (nếu có file riêng).
 3. Nếu muốn tạo file in hai mặt, chọn thêm BBTH. Nếu bỏ trống BBTH, ứng dụng chỉ xuất các trang QR.
 4. Bấm **Kiểm tra dữ liệu**.
 5. Xem số học viên, số lượng QR và danh sách lỗi/cảnh báo.
@@ -238,12 +264,20 @@ Xuất PDF kèm BBTH:
   --output "BBTH_kem_QR.pdf"
 ```
 
-Với hồ sơ mô tô, bỏ tham số `--mon3`.
+Với hồ sơ mô tô hoặc hồ sơ ô tô không có file Môn 3 riêng, bỏ tham số `--mon3`.
 
 ## Chạy kiểm thử
 
+Có thể chạy bằng `unittest` (có sẵn trong Python) hoặc `pytest`:
+
 ```cmd
 .venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+hoặc:
+
+```cmd
+.venv\Scripts\python.exe -m pytest -v
 ```
 
 ## Đóng gói file EXE
