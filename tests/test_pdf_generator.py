@@ -26,6 +26,8 @@ def make_png() -> bytes:
 
 
 def make_payment(kind: str, purpose: str | None = None, amount: str | None = None) -> PaymentRecord:
+    # amount mặc định: ô tô (Hình 350k, Đường trường 80k, GPLX 115k).
+    defaults = {"mon2": "350.000", "mon3": "80.000", "gplx": "115.000"}
     return PaymentRecord(
         kind=kind,  # type: ignore[arg-type]
         source_file=Path("source.xlsx"),
@@ -35,8 +37,8 @@ def make_payment(kind: str, purpose: str | None = None, amount: str | None = Non
         date_of_birth="01/01/2000",
         raw_identifier="001204048906",
         identifier="001204048906",
-        license_class="A1",
-        amount=amount or ("70.000" if kind == "mon2" else "115.000"),
+        license_class="B1",
+        amount=amount or defaults.get(kind, "115.000"),
         image_bytes=make_png(),
         image_format="PNG",
         image_width=200,
@@ -54,7 +56,7 @@ class PdfGeneratorTests(unittest.TestCase):
             date_of_birth="01/01/2000",
             raw_identifier="001204048906",
             identifier="001204048906",
-            license_class="A1",
+            license_class="B1",
         )
         match = MatchedCandidate(
             candidate=candidate,
@@ -78,7 +80,7 @@ class PdfGeneratorTests(unittest.TestCase):
             date_of_birth="01/01/2000",
             raw_identifier="001204048906",
             identifier="001204048906",
-            license_class="A1",
+            license_class="B1",
         )
         match = MatchedCandidate(
             candidate,
@@ -102,7 +104,7 @@ class PdfGeneratorTests(unittest.TestCase):
             date_of_birth="01/01/2000",
             raw_identifier="001204048906",
             identifier="001204048906",
-            license_class="A1",
+            license_class="B1",
         )
         match = MatchedCandidate(candidate, make_payment("mon2"), make_payment("gplx"))
 
@@ -116,7 +118,7 @@ class PdfGeneratorTests(unittest.TestCase):
             front.drawString(72, 700, "Họ và tên thí sinh: NGUYỄN VĂN A")
             front.drawString(72, 680, "Ngày tháng năm sinh: 01/01/2000")
             front.drawString(72, 660, "Số định danh: 001204048906")
-            front.drawString(72, 640, "Sát hạch giấy phép lái xe hạng: A1")
+            front.drawString(72, 640, "Sát hạch giấy phép lái xe hạng: B1")
             front.save()
 
             pages = generate_duplex_pdf(front_path, output_path, [match])
@@ -141,7 +143,7 @@ class PdfGeneratorTests(unittest.TestCase):
             date_of_birth="01/01/2000",
             raw_identifier="001204048906",
             identifier="001204048906",
-            license_class="A1",
+            license_class="B1",
         )
         match = MatchedCandidate(
             candidate=candidate,
@@ -159,7 +161,7 @@ class PdfGeneratorTests(unittest.TestCase):
             front.drawString(72, 700, "Họ và tên thí sinh: NGUYỄN VĂN A")
             front.drawString(72, 680, "Ngày tháng năm sinh: 01/01/2000")
             front.drawString(72, 660, "Số định danh: 001204048906")
-            front.drawString(72, 640, "Sát hạch giấy phép lái xe hạng: A1")
+            front.drawString(72, 640, "Sát hạch giấy phép lái xe hạng: B1")
             front.save()
 
             pages = generate_duplex_pdf(front_path, output_path, [match])
@@ -180,7 +182,7 @@ class PdfGeneratorTests(unittest.TestCase):
             date_of_birth="01/01/2000",
             raw_identifier="001204048906",
             identifier="001204048906",
-            license_class="A1",
+            license_class="B1",
         )
         match = MatchedCandidate(candidate, make_payment("mon2"), make_payment("gplx"))
 

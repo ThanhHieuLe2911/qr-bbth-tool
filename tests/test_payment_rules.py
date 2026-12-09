@@ -6,6 +6,7 @@ from app.payment_rules import (
     HINH_FEE,
     DUONG_TRUONG_FEE,
     GPLX_FEE,
+    THUC_HANH_FEE,
     classify_payment_purposes,
 )
 
@@ -67,10 +68,11 @@ class PaymentRulesTests(unittest.TestCase):
         self.assertFalse(any(issue.severity == "error" for issue in issues))
 
     def test_motorcycle_amount_classifies_thuc_hanh(self) -> None:
+        """Mô tô: Môn 2 thực hành = 70.000 → thuc_hanh."""
         identifier = "001204048900"
         match = matched(
             identifier,
-            mon2=payment("mon2", identifier, format_amount(HINH_FEE), license_class="A1m"),
+            mon2=payment("mon2", identifier, format_amount(THUC_HANH_FEE), license_class="A1m"),
             gplx=payment("gplx", identifier, format_amount(GPLX_FEE), license_class="A1m"),
         )
         classified, issues = classify_payment_purposes([match])

@@ -7,11 +7,14 @@ from .models import Issue, MatchedCandidate, PaymentPurpose, PaymentRecord
 from .utils import normalize_license_class, parse_amount
 
 
-# Mệnh giá tiền quy định của Trung tâm An Cư. Tool dựa vào đây để biết QR
+# Mệnh giá tiền quy định của Trung tâm. Tool dựa vào đây để biết QR
 # nào thuộc về nội dung nào, thay vì suy đoán từ tên file.
+#
+# Ô tô: Hình (350k) → Sa hình, Đường trường (80k), GPLX (115k).
+# Mô tô: Thực hành (70k), GPLX (115k). Không có Sa hình, không có Đường trường.
 HINH_FEE = 350_000
-THUC_HANH_FEE = 350_000
 DUONG_TRUONG_FEE = 80_000
+THUC_HANH_FEE = 70_000
 GPLX_FEE = 115_000
 
 # Khi một học viên đã có QR GPLX (115k) rồi mà vẫn xuất hiện QR 115k khác
@@ -24,7 +27,6 @@ FEE_TO_PURPOSE_AUTOMOBILE: dict[int, PaymentPurpose] = {
 
 FEE_TO_PURPOSE_MOTORCYCLE: dict[int, PaymentPurpose] = {
     THUC_HANH_FEE: "thuc_hanh",
-    DUONG_TRUONG_FEE: "duong_truong",
     GPLX_FEE: "gplx",
 }
 
@@ -50,13 +52,7 @@ def _is_motorcycle_class(license_class: str) -> bool:
 
 
 def _classify_amount(amount: int | None, license_class: str) -> PaymentPurpose | None:
-    """Trả về mục đích QR dựa trên mệnh giá và hạng GPLX.
-
-    Quy ước Trung tâm An Cư:
-        - 350.000 đ  → Hình (ô tô) / Thực hành (xe máy)
-        -  80.000 đ  → Đường trường
-        - 115.000 đ  → Cấp GPLX
-    """
+    """Trả về mục đích QR dựa trên mệnh giá và hạng GPLX."""
     if amount is None:
         return None
     if _is_motorcycle_class(license_class):
@@ -73,8 +69,9 @@ def classify_payment_purposes(
 
     Mỗi record trong tập (mon2, mon3, gplx) đã là một mã QR vật lý, nhưng
     nội dung của nó phụ thuộc vào số tiền in trên QR, không phụ thuộc vào
-    tên file. Ví dụ, file "Mon 2" có thể chứa cả QR Hình (350k), Đường (80k)
-    và GPLX (115k) tuỳ theo học viên đã đóng phí những phần nào trước đó.
+    tên file. Ví dụ, file "Mon 2" có thể chứa cả QR Thực hành (70.000đ, mô tô),
+    Hình (350.000đ, ô tô), hoặc GPLX (115.000đ) tuỳ theo học viên đã đóng phí
+    những phần nào trước đó.
 
     Một học viên không được có hai QR cùng mục đích.
     """
